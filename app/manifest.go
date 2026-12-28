@@ -1475,11 +1475,22 @@ func oapi3SchemaToKubeSchema(sch *openapi3.SchemaRef, ref common.ReferenceCallba
 	if sch.Ref != "" {
 		// Reformat the ref to use the path derived from the GVK
 		schRef := refReplacer(strings.TrimPrefix(sch.Ref, "#/components/schemas/"))
-		return spec.Schema{
+		refSchema := spec.Schema{
 			SchemaProps: spec.SchemaProps{
 				Ref: ref(schRef),
 			},
-		}, []string{schRef}
+		}
+		// OpenAPI 3.0 ignores the fields next to a $ref, so a description written there
+		// is kept on an allOf wrapping the reference instead, as kubernetes does for its own types.
+		if description := refSiblingDescription(sch); description != "" {
+			return spec.Schema{
+				SchemaProps: spec.SchemaProps{
+					Description: description,
+					AllOf:       []spec.Schema{refSchema},
+				},
+			}, []string{schRef}
+		}
+		return refSchema, []string{schRef}
 	}
 	if sch.Value == nil {
 		// Not valid
@@ -1586,6 +1597,24 @@ func oapi3SchemaToKubeSchema(sch *openapi3.SchemaRef, ref common.ReferenceCallba
 		dependencies = nil
 	}
 	return resSchema, dependencies
+}
+
+// refSiblingDescription returns the description written next to the $ref of sch, if any.
+// The loaded value is the referenced schema, so the sibling description is only available
+// from the reference's own encoding.
+func refSiblingDescription(sch *openapi3.SchemaRef) string {
+	encoded, err := sch.MarshalYAML()
+	if err != nil {
+		return ""
+	}
+	fields, ok := encoded.(map[string]any)
+	if !ok {
+		return ""
+	}
+	if description, ok := fields["description"].(string); ok {
+		return description
+	}
+	return ""
 }
 
 // applySchemaLimits copies the min/max length, item, and property limits from an openapi3 schema to a kube schema,
