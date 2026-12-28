@@ -1927,3 +1927,29 @@ func TestVersionSchema_AsKubeOpenAPI_OpenMapReference(t *testing.T) {
 	assert.True(t, value.AdditionalProperties.Allows)
 	assert.Equal(t, true, value.Extensions[extKubernetesPreserveUnknownFields])
 }
+
+func TestVersionSchema_AsKubeOpenAPI_DescribedReference(t *testing.T) {
+	gvk := schema.GroupVersionKind{Group: "test.grafana.app", Version: "v1", Kind: "Widget"}
+	var vs VersionSchema
+	require.NoError(t, json.Unmarshal([]byte(`{
+		"Widget":{"type":"object","properties":{
+			"spec":{"type":"object","properties":{
+				"source":{"$ref":"#/components/schemas/Source","description":"source is where the widget's content comes from."},
+				"fallback":{"$ref":"#/components/schemas/Source"}
+			}}
+		}},
+		"Source":{"type":"object","properties":{"path":{"type":"string"}}}
+	}`), &vs))
+	defs, err := vs.AsKubeOpenAPI(gvk, spec.MustCreateRef, "test.grafana.app/v1")
+	require.NoError(t, err)
+
+	kind := defs["test.grafana.app/v1.Widget"]
+	props := kind.Schema.Properties["spec"].Properties
+	got, err := json.Marshal(props["source"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"description":"source is where the widget's content comes from.","allOf":[{"$ref":"test.grafana.app/v1.WidgetSource"}]}`, string(got))
+	got, err = json.Marshal(props["fallback"])
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"$ref":"test.grafana.app/v1.WidgetSource"}`, string(got))
+	assert.Contains(t, kind.Dependencies, "test.grafana.app/v1.WidgetSource")
+}
